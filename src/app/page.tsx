@@ -21,6 +21,14 @@ interface Todo {
   createdAt: Date;
 }
 
+// Define the contract data structure
+interface ContractTodo {
+  id: bigint;
+  description: string;
+  isDone: boolean;
+  createdAt: bigint;
+}
+
 export default function TodoApp() {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [newTodoDescription, setNewTodoDescription] = useState("");
@@ -31,7 +39,7 @@ export default function TodoApp() {
   const { isConnected } = useAccount();
 
   // Contract interactions
-  const { data: hash, writeContract } = useWriteContract();
+  const { writeContract } = useWriteContract();
 
   // Read contract with proper error handling
   const {
@@ -60,14 +68,16 @@ export default function TodoApp() {
   useEffect(() => {
     if (contractData && Array.isArray(contractData)) {
       try {
-        const transformedTodos = contractData.map((item: any) => ({
-          id: item.id ? item.id.toString() : Math.random().toString(), // Convert BigInt to string
-          description: item.description || "",
-          completed: item.isDone || false, // Your contract uses 'isDone' not 'completed'
-          createdAt: item.createdAt
-            ? new Date(Number(item.createdAt) * 1000)
-            : new Date(), // Convert BigInt timestamp
-        }));
+        const transformedTodos = (contractData as ContractTodo[]).map(
+          (item: ContractTodo) => ({
+            id: item.id ? item.id.toString() : Math.random().toString(), // Convert BigInt to string
+            description: item.description || "",
+            completed: item.isDone || false, // Your contract uses 'isDone' not 'completed'
+            createdAt: item.createdAt
+              ? new Date(Number(item.createdAt) * 1000)
+              : new Date(), // Convert BigInt timestamp
+          })
+        );
         setTodos(transformedTodos);
         console.log("Transformed todos:", transformedTodos);
       } catch (error) {
@@ -76,24 +86,6 @@ export default function TodoApp() {
       }
     }
   }, [contractData]);
-
-  // Create task function
-  const createTask = (description: string) => {
-    if (!description.trim()) return;
-
-    const newTodo: Todo = {
-      id: crypto.randomUUID(),
-      description: description.trim(),
-      completed: false,
-      createdAt: new Date(),
-    };
-
-    // Optimistically update UI
-    setTodos((prev) => [...prev, newTodo]);
-    setNewTodoDescription("");
-
-    console.log("Smart Contract: Creating task", newTodo);
-  };
 
   // Edit task function
   const editTask = (id: string, description: string) => {
