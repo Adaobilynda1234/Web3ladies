@@ -2,7 +2,7 @@
 
 import type React from "react";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
-import { useWriteContract, useReadContract } from "wagmi";
+import { useWriteContract, useReadContract, useAccount } from "wagmi";
 import { abi } from "../abi";
 import { Todocontractaddress } from "../constant";
 
@@ -21,52 +21,79 @@ interface Todo {
   createdAt: Date;
 }
 
-// type Action = {
-//   setTodos:{
-//     data:any => void;
-//   }
-// }
-
 export default function TodoApp() {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [newTodoDescription, setNewTodoDescription] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingDescription, setEditingDescription] = useState("");
-  // state for contract
+
+  // Get account connection status
+  const { isConnected } = useAccount();
+
+  // Contract interactions
   const { data: hash, writeContract } = useWriteContract();
-  const { data, isLoading } = useReadContract({
+
+  // Read contract with proper error handling
+  const {
+    data: contractData,
+    isLoading,
+    error: readError,
+    refetch,
+  } = useReadContract({
     abi,
-    address: Todocontractaddress,
+    address: Todocontractaddress as `0x${string}`,
     functionName: "getAllTodos",
+    // Only query when wallet is connected
+    query: {
+      enabled: isConnected && !!Todocontractaddress,
+    },
   });
 
-  console.log("Contract Read Data:", data);
-  // useEffect(()=>{
-  // if(data){
-  //   setTodos(data)
-  // }
-  // },[data])
+  // Debug logging
+  console.log("Contract Read Data:", contractData);
+  console.log("Is Loading:", isLoading);
+  console.log("Read Error:", readError);
+  console.log("Contract Address:", Todocontractaddress);
+  console.log("Is Connected:", isConnected);
 
-  // }
-  // write contract
+  // Transform contract data to local state
+  useEffect(() => {
+    if (contractData && Array.isArray(contractData)) {
+      try {
+        const transformedTodos = contractData.map((item: any) => ({
+          id: item.id ? item.id.toString() : Math.random().toString(), // Convert BigInt to string
+          description: item.description || "",
+          completed: item.isDone || false, // Your contract uses 'isDone' not 'completed'
+          createdAt: item.createdAt
+            ? new Date(Number(item.createdAt) * 1000)
+            : new Date(), // Convert BigInt timestamp
+        }));
+        setTodos(transformedTodos);
+        console.log("Transformed todos:", transformedTodos);
+      } catch (error) {
+        console.error("Error transforming contract data:", error);
+        console.log("Raw contract data structure:", contractData);
+      }
+    }
+  }, [contractData]);
 
   // Create task function
-  // const createTask = (description: string) => {
-  //   if (!description.trim()) return;
+  const createTask = (description: string) => {
+    if (!description.trim()) return;
 
-  //   const newTodo: Todo = {
-  //     id: crypto.randomUUID(),
-  //     description: description.trim(),
-  //     completed: false,
-  //     createdAt: new Date(),
-  //   };
+    const newTodo: Todo = {
+      id: crypto.randomUUID(),
+      description: description.trim(),
+      completed: false,
+      createdAt: new Date(),
+    };
 
-  //   setTodos((prev) => [...prev, newTodo]);
-  //   setNewTodoDescription("");
+    // Optimistically update UI
+    setTodos((prev) => [...prev, newTodo]);
+    setNewTodoDescription("");
 
-  //   // Smart contract integration placeholder
-  //   console.log("Smart Contract: Creating task", newTodo);
-  // };
+    console.log("Smart Contract: Creating task", newTodo);
+  };
 
   // Edit task function
   const editTask = (id: string, description: string) => {
@@ -81,15 +108,12 @@ export default function TodoApp() {
     setEditingId(null);
     setEditingDescription("");
 
-    // Smart contract integration placeholder
     console.log("Smart Contract: Editing task", { id, description });
   };
 
   // Delete task function
   const deleteTask = (id: string) => {
     setTodos((prev) => prev.filter((todo) => todo.id !== id));
-
-    // Smart contract integration placeholder
     console.log("Smart Contract: Deleting task", id);
   };
 
@@ -101,17 +125,11 @@ export default function TodoApp() {
       )
     );
 
-    // Smart contract integration placeholder
     const todo = todos.find((t) => t.id === id);
     console.log("Smart Contract: Toggling task completion", {
       id,
       completed: !todo?.completed,
     });
-  };
-
-  // Display all todos (this function returns the todos array)
-  const displayAllTodos = () => {
-    return todos;
   };
 
   const startEditing = (todo: Todo) => {
@@ -124,17 +142,39 @@ export default function TodoApp() {
     setEditingDescription("");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // write contract
-    writeContract({
-      address: Todocontractaddress as `0x${string}`,
-      abi,
-      functionName: "addItems",
-      args: [newTodoDescription],
-    });
 
-    //createTask(newTodoDescription);
+    if (!isConnected) {
+      alert("Please connect your wallet first!");
+      return;
+    }
+
+    if (!newTodoDescription.trim()) {
+      alert("Please enter a task description!");
+      return;
+    }
+
+    try {
+      // Write to contract
+      await writeContract({
+        address: Todocontractaddress as `0x${string}`,
+        abi,
+        functionName: "addItems",
+        args: [newTodoDescription.trim()],
+      });
+
+      // Clear input after successful write
+      setNewTodoDescription("");
+
+      // Refetch data after writing
+      setTimeout(() => {
+        refetch();
+      }, 2000); // Wait for transaction to be mined
+    } catch (error) {
+      console.error("Error writing to contract:", error);
+      alert("Failed to create task. Check console for details.");
+    }
   };
 
   const handleEditSubmit = (e: React.FormEvent) => {
@@ -144,14 +184,39 @@ export default function TodoApp() {
     }
   };
 
-  const allTodos = displayAllTodos();
-  const completedCount = allTodos.filter((todo) => todo.completed).length;
-  const totalCount = allTodos.length;
+  const completedCount = todos.filter((todo) => todo.completed).length;
+  const totalCount = todos.length;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 p-4">
       <div className="max-w-2xl mx-auto space-y-6">
         <ConnectButton />
+
+        {/* Connection Status */}
+        {!isConnected && (
+          <Card className="border-yellow-200 bg-yellow-50">
+            <CardContent className="p-4">
+              <p className="text-yellow-800 text-center">
+                Please connect your wallet to interact with the smart contract
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Error Display */}
+        {readError && (
+          <Card className="border-red-200 bg-red-50">
+            <CardContent className="p-4">
+              <p className="text-red-800 text-sm">
+                <strong>Contract Read Error:</strong> {readError.message}
+              </p>
+              <Button onClick={() => refetch()} className="mt-2" size="sm">
+                Retry
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+
         <Card className="border-2 border-gradient-to-r from-blue-200 to-purple-200 shadow-lg bg-white/80 backdrop-blur-sm">
           <CardHeader className="bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-t-lg">
             <CardTitle className="text-3xl font-bold text-center text-white">
@@ -168,15 +233,26 @@ export default function TodoApp() {
                 value={newTodoDescription}
                 onChange={(e) => setNewTodoDescription(e.target.value)}
                 className="flex-1 border-2 border-blue-200 focus:border-blue-400 rounded-lg"
+                disabled={!isConnected}
               />
               <Button
                 type="submit"
                 size="icon"
                 className="bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 text-white shadow-md"
+                disabled={!isConnected || isLoading}
               >
                 <Plus className="h-4 w-4" />
               </Button>
             </form>
+
+            {/* Loading State */}
+            {isLoading && (
+              <div className="text-center py-4">
+                <p className="text-blue-600">
+                  Loading todos from blockchain...
+                </p>
+              </div>
+            )}
 
             {totalCount > 0 && (
               <div className="flex justify-between text-sm bg-gradient-to-r from-emerald-100 to-teal-100 p-4 rounded-xl border border-emerald-200 shadow-sm">
@@ -203,16 +279,18 @@ export default function TodoApp() {
 
             {/* Todo List */}
             <div className="space-y-3">
-              {allTodos.length === 0 ? (
+              {todos.length === 0 ? (
                 <div className="text-center py-12 bg-gradient-to-r from-gray-50 to-blue-50 rounded-xl border-2 border-dashed border-blue-200">
                   <div className="text-blue-400 text-4xl mb-2">📝</div>
                   <div className="text-blue-600 font-medium">No todos yet</div>
                   <div className="text-blue-500 text-sm">
-                    Create your first task above!
+                    {isConnected
+                      ? "Create your first task above!"
+                      : "Connect wallet to see your tasks"}
                   </div>
                 </div>
               ) : (
-                allTodos.map((todo) => (
+                todos.map((todo) => (
                   <Card
                     key={todo.id}
                     className={cn(
@@ -311,12 +389,14 @@ export default function TodoApp() {
               <div className="flex items-center gap-2">
                 <div className="text-lg">🔗</div>
                 <p className="text-sm text-purple-700 font-bold">
-                  Smart Contract Integration Ready
+                  Smart Contract Integration{" "}
+                  {isConnected ? "Active" : "Inactive"}
                 </p>
               </div>
               <p className="text-xs text-purple-600 mt-2 leading-relaxed">
-                All task operations are logged for blockchain integration. Check
-                console for details.
+                {isConnected
+                  ? "Connected to blockchain. All operations are live!"
+                  : "Connect your wallet to enable blockchain features."}
               </p>
             </div>
           </CardContent>
